@@ -1,47 +1,73 @@
 using System.Runtime.CompilerServices;
 
+
+using System.Runtime.CompilerServices;
+
 public class ProducerConsumerExperiment
 {
-    private const int BufferSIze = 4; //grandezza della tavola in cui mettere i piatti con il cibo
-    
-    private const int NProducers = 2; 
-
-    private const int NConsumers = 2;
-
-    private const int NumeroRichieste = 20; // numero massimo di richieste
-
-    private const int stopExecution = -1; // far terminare l'esecuzione del software, in quanto altrimenti tutti i consumer e i producers continueranno all'infinito a fare il loro lavoro
-
-
+    private const int BufferSize=4;//grandezza della tavola con i piatti
+    private const int NProducers=2;
+    private const int NConsumers=6;
+    private const int NumeroRichieste=20;
+    private const int stopExecution=-1;//
 
     public void Run()
     {
-        // mi serve una struttura dati per posizionari i prodotti creati e consumati
+        //struttura dati utile
+        Queue<int> buffer = new ();
 
-        Queue<int> buffer = new();
-
-        var spaziDisponibili = new SemaphoreSlim(BufferSIze, BufferSIze); //semaforo per i produttori
-        var elementiDisponibili = new SemaphoreSlim(0, BufferSIze); //semaforo per i consumatori
-
-        var accessoTavola = new SemaphoreSlim(1, 1); //acceesso alla tavola in maniera mutualmente esclusiva
-
-        Thread[] produttori = new Thread[NProducers];
-        Thread[] consumatori = new Thread[NConsumers];
-
-        int nextId = 0;
-        int articoliConsumati = 0; // numero totale di articoli consumati durante l'esecuzione fino allo stopExecution
-        int articoliProdotti = 0;// numero totale di articoli prodotti durante l'esecuzione fino allo stopExecution
+        var spaziDisponibili = new SemaphoreSlim(BufferSize, BufferSize);
+        var elementiDisponibili = new SemaphoreSlim(0, BufferSize);
+        var accessoTavola = new SemaphoreSlim(1, 1);//acesso mutualmente esclusivo alla tavola de ciccio con un panino dai 7 cereali; non due , non tre, ma ben 5
 
 
-        // attendo con il main Thread che tutti i produttori terminino la loro esecuzione
-        foreach(Thread produttore in produttori)
+        Thread[] producers = new Thread[NProducers];
+        Thread[] consumers = new Thread[NConsumers];
+
+        int nextId=0;
+        int artiicoliProdotti=0;
+        int articoliConsumati=0;
+
+        
+        for(int i=0; i<NConsumers; i++)
+        {
+            int id=i+1;
+            consumers[i]=new Thread(()=> ConsumeSomeProduct(
+                id,
+                buffer,
+                spaziDisponibili,
+                elementiDisponibili,
+                accessoTavola,
+                ref nextId,
+                ref articoliConsumati
+                ));
+
+            consumers[i].Start();
+        }
+
+        for(int i=0; i<NProducers; i++)
+        {
+            int id=i+1;
+            producers[i]=new Thread(()=> ProduceSomeProduct(
+                id,
+                buffer,
+                spaziDisponibili,
+                elementiDisponibili,
+                accessoTavola,
+                ref nextId,
+                ref artiicoliProdotti
+                ));
+
+            producers[i].Start();
+        }
+
+
+        foreach(Thread produttore in producers)
         {
             produttore.Join();
         }
-        
-        // gestibile piu facilmente solo con le join(), ma in questo modo ha una garanzia maggiore
-        // Ogni consumatore deve ricevere il proprio stop altrimenti andrebbe in attesa all'infinito
-        for(int i = 0; i <NConsumers; i++)
+
+        for(int i=0; i<NConsumers; i++)
         {
             spaziDisponibili.Wait();
 
@@ -49,180 +75,95 @@ public class ProducerConsumerExperiment
 
             try
             {
-                buffer.Enqueue(ExecutionStop);
-                Console.WriteLine("MAIN THRERAD: ho inserito una guardia/sentinella");
-
+                buffer.Enqueue(stopExecution);
+                Console.WriteLine("MAIN THREAD: ho inserito una guardioa/sentinella.");
             }
             finally
             {
                 accessoTavola.Release();
             }
-
-            // risveglio un consumatore che attende un elemento da consumare
             elementiDisponibili.Release();
         }
 
-
-        //Attendo terminazione dei consumatori e dei produttori
-        foreach(Thread consumatore in consumatori)
+        foreach(Thread consumatore in consumers)
         {
             consumatore.Join();
         }
 
-        
 
+        Console.WriteLine("RISULTATI FINALI: \n");
+        Console.WriteLine($"Articoli prodotti: {artiicoliProdotti}");
+        Console.WriteLine($"Articoli consumati: {articoliConsumati}");
 
+    }   
 
-        for (int i = 0; i < NProducers; i++)
-        {
-            int id = i + 1;
-            produttori[i] = new Thread(() => MakeSomeProduct(
-                id,
-                buffer,
-                spaziDisponibili,
-                elementiDisponibili,
-                accessoTavola,
-                ref nextId // passaggio per riferimento (in memoria), anziche per copia
-            ));
-            produttori[i].Start();
-        }
+    void ConsumeSomeProduct(int id, Queue<int> buffer, SemaphoreSlim spaziDisponibili, SemaphoreSlim elementiDisponibili, SemaphoreSlim accessoTavola, ref int nextId, ref int articoliConsumati)
+    {
+        //voglio sempre consumare finchè il thread non viene fermato o killato
+        while(true)
+        { 
 
-        
-
-        
-        for (int i = 0; i < NConsumers; i++)
-        {
-            int id = i +1;
-            consumatori[i] = new Thread(() => ConsumeSomeProduct(
-                id,
-                buffer,
-                spaziDisponibili,
-                elementiDisponibili,
-                accessoTavola,
-                ref nextId // passaggio per riferimento (in memoria), anziche per copia
-            ));
-            consumatori[i].Start();
-        }
-    
-
-        
-        //TODO: implementazioni dei metodi per produrre e per consumare
-        private void ConsumeSomeProduct(int consumerId)
-        {
-            //Per sempre, finché non viene killato o fermato per altri motivi di sincornizzazione
-            while (true)
+            elementiDisponibili.Wait();
+            //Rendo esclusivo l'acesso alla tavola
+            accessoTavola.Wait();
+            int item;
+            //tentare di prelevare dalla tavola (coda) un elemento
+            try
             {
-                int foodItem = Interlocked.Increment(ref nextId);    // per evitare il fatto che piu thread  possano creare item identici, devo garantire l'unicità
-
-                spaziDisponibili.Wait();
-
-
-                try
-                {
-                    try
-                    {
-                        accessoTavola.Wait();// se ho questo permesso di accedere alla tavola occupero un posto alla tavola
-                        buffer.Enqueue();// aggiungo un alemeto alla mia coda di produzione (tavola)
-                        Console.WriteLine($"ConsumerId: {consumerId}, Item: {foodItem}, Buffer count: {buffer.Count}");
-                    }
-                    finally
-                    {
-                        accessoTavola.Release();
-                    }
-                    
-
-                }
-                catch
-                {
-                    spaziDisponibili.Release();
-                }
-                //Segnalare che è possibile d'ora in poi poter accedere a nuovi foodItem ai consumatori
-                elementiDisponibili.Release();
-                Thread.Sleep(Random.Shared.Next(100, 500));
-            
-        }
-
-        void MakeSomeProduct(int producerId)
+                item=buffer.Dequeue();
+                Console.WriteLine($"Consumato elemento: {item} dal consumerId: {id}");
+            }
+            finally
             {
-            // i corrisponde all'id del thread corrente
-                for (int i = 1; i <= NProducers; i++)
-                {
-                    produttori[i] = new Thread(() => MakeSomeProduct(i));
-                    produttori[i].Start();
-                }
-
-                // i corrisponde all'id del thread corrente
-                for (int i = 1; i <= NConsumers; i++)
-                {
-                    consumatori[i] = new Thread(() => ConsumeSomeProduct(i));
-                    consumatori[i].Start();
-                }
-
-                foreach(Thread produttore in produttori)
-                {
-                    produttore.Join();
-                }
-
-                foreach(Thread consumatore in consumatori)
-                {
-                    consumatore.Join();
-                }
-
+                //rilscio l'accesso alla tavola dopo aver consumato
+                accessoTavola.Release();
             }
 
-       
-
-        }   
-
-        private async Task ConsumeSomeProduct(int id, Queue<int> buffer, SemaphoreSlim spaziDisponibili, SemaphoreSlim elementiDisponibili, SemaphoreSlim accessoTavola,  ref int articoliConsumati)
-        {
-            // voglio sempre consumare finché posso
-            while (true)
+            spaziDisponibili.Release();
+            if (item == stopExecution)
             {
-                // evita di accedere alla coda quando è vuota
-                elementiDisponibili.Wait();
-                int item;
-                // rendo mutualmente esclusivo l'accesso alla tavola
-                accessoTavola.Wait();
+                Console.WriteLine($"ConsumerId: {id}, termino.");
+                return;
+            }
+            Thread.Sleep(Random.Shared.Next(100, 250));
+            Interlocked.Increment(ref articoliConsumati);
 
-                // tentare di prelevare dalla cosa (tavola) un elemento (numero)
-                try
-                {
-                    item = buffer.Dequeue();
-                    Console.WriteLine($"Consumato elemento: {item} dal consumerId: {id}");
-                }
+        }
+    }
+
+    void ProduceSomeProduct(int id, Queue<int> buffer, SemaphoreSlim spaziDisponibili, SemaphoreSlim elementiDisponibili, SemaphoreSlim accessoTavola, ref int nextId, ref int articoliProdotti)
+    {
+        //Finchè il thread non viene fermato o killato
+        while(true)
+        {
+            int foodItem= Interlocked.Increment(ref nextId);
+
+            if(foodItem > NumeroRichieste)
+                break;
+
+            spaziDisponibili.Wait();
+            try{
+
+                try{
+                    accessoTavola.Wait();
+                    buffer.Enqueue(foodItem);
+                    Interlocked.Increment(ref nextId);
+                    Console.WriteLine($"ProducerId: {id} produced foodItem: {foodItem}");
+                    articoliProdotti++;
+                }   
                 finally
                 {
-                    // rilascio l'accesso alla tavola dopo aver consumato
                     accessoTavola.Release();
-                    
                 }
-                // rilascio semaforo dopo aver eventualmente consumato
+            }
+            catch
+            {
                 spaziDisponibili.Release();
-                Thread.Sleep(Random.Shared.Next(100, 250)); // i consumer aspetterando tempi diversi
-                Interlocked.Increment(ref nextId);
-                Console.WriteLine($"consumerId:{id}, termina");
-
-                if (item == stopExecution)
-                {
-                    Console.WriteLine($"ConsumerId: {id}, termino");
-                    return;
-                }
-
-                Thread.Sleep(Random.Shared.Next(100, 250)); // i consumer aspetterando tempi diversi
-                Interlocked.Increment(ref nextId);
-                Console.WriteLine($"consumerId:{id}, termina");
-
-
-            
             }
 
-                
-                    
-         }
-
-  
-}
-
-
-
+            elementiDisponibili.Release();
+            Interlocked.Increment(ref articoliProdotti);
+            Thread.Sleep(Random.Shared.Next(100, 250));
+        }
+    }
+}      
